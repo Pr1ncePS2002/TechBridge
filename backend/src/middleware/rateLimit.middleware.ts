@@ -52,9 +52,12 @@ export const analyticsLimiter = rateLimit({
   handler: reject,
 });
 
+// AI is the one limiter we keep tight in dev too — Gemini's free tier is
+// a shared per-key quota, so a runaway test loop would burn through the
+// daily budget for everyone. 3/hour matches the spec.
 export const aiLimiter = rateLimit({
   windowMs: 60 * 60_000,
-  max: isProd ? 3 : 30,
+  max: 3,
   keyGenerator: perUserOrIp,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
