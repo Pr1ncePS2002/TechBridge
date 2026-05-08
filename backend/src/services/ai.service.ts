@@ -4,29 +4,41 @@ import { env } from '../config/env';
 import { logger } from '../config/logger';
 import { AppError } from '../utils/AppError';
 import { withCachedJson } from './cache.service';
+import { redis } from '../config/redis';
 
 /**
- * Context-injection chatbot. Strategy:
- *   1. Fetch a compact summary of the user's last 30 days + current month
- *      totals and YoY delta. Capped at ~100 transactions to keep the
- *      prompt small (Gemini Flash's free tier doesn't bill us, but
- *      smaller prompts respond faster and stay well under the per-minute
- *      token quota).
- *   2. Build a system prompt that tells the model exactly what data it
- *      has and what it should *not* do (invent numbers, exceed 150 words).
- *   3. Call Gemini's REST endpoint directly. The official SDK is fine
- *      but adds a 4MB+ dep tree for one POST.
- *   4. Cache the answer for 5 min keyed on (userId + question + today)
- *      so re-asking the same question doesn't burn quota.
+ * Context-injection chatbot with Redis-backed conversation memory.
+ *
+ * Flow per request:
+ *   1. Load conversation history from Redis (key: tb:ai:history:{userId}, TTL 1h).
+ *   2. Compute a cache key that hashes userId + today + history + current message.
+ *      Same question in the same conversation thread within 5 min → cache hit.
+ *   3. On miss: fetch compact financial context from DB, call Gemini with the
+ *      full history so it can resolve pronoun references ("how much was it?").
+ *   4. Append the new exchange to history and refresh TTL.
  */
 
 const GEMINI_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+const HISTORY_TTL = 60 * 60; // 1 hour
+const MAX_HISTORY_TURNS = 20; // cap at 10 back-and-forth exchanges
+
+// Gemini uses "user" / "model" (not "assistant")
+export interface ConversationTurn {
+  role: 'user' | 'model';
+  text: string;
+}
+
+// Shape returned to the frontend ("model" → "assistant" for UI consistency)
+export interface HistoryMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
 
 interface CompactTransaction {
   type: 'INCOME' | 'EXPENSE';
   amount: number;
   category: string;
-  date: string; // YYYY-MM-DD
+  date: string;
   note: string;
 }
 
@@ -37,6 +49,47 @@ interface UserContext {
   byCategory: Array<{ category: string; amount: number }>;
   recent: CompactTransaction[];
 }
+
+// ─── Redis history helpers ────────────────────────────────────────────────────
+
+const historyKey = (userId: string) => `tb:ai:history:${userId}`;
+
+async function loadHistory(userId: string): Promise<ConversationTurn[]> {
+  try {
+    const raw = await redis.get(historyKey(userId));
+    if (raw) return JSON.parse(raw) as ConversationTurn[];
+  } catch (err) {
+    logger.warn({ err: (err as Error).message, userId }, 'ai history load failed');
+  }
+  return [];
+}
+
+async function saveHistory(userId: string, turns: ConversationTurn[]): Promise<void> {
+  const trimmed = turns.slice(-MAX_HISTORY_TURNS);
+  try {
+    await redis.set(historyKey(userId), JSON.stringify(trimmed), 'EX', HISTORY_TTL);
+  } catch (err) {
+    logger.warn({ err: (err as Error).message, userId }, 'ai history save failed');
+  }
+}
+
+export async function clearHistory(userId: string): Promise<void> {
+  try {
+    await redis.del(historyKey(userId));
+  } catch (err) {
+    logger.warn({ err: (err as Error).message, userId }, 'ai history clear failed');
+  }
+}
+
+export async function getHistory(userId: string): Promise<HistoryMessage[]> {
+  const turns = await loadHistory(userId);
+  return turns.map((t) => ({
+    role: t.role === 'model' ? 'assistant' : 'user',
+    text: t.text,
+  }));
+}
+
+// ─── Financial context builder ────────────────────────────────────────────────
 
 async function buildContext(userId: string, userName: string): Promise<UserContext> {
   const now = new Date();
@@ -107,7 +160,10 @@ Their data (USD):
 Rules:
 - Answer in under 150 words. Be specific with numbers when relevant.
 - Never invent figures. If the data above doesn't answer the question, say so.
-- Friendly but factual; no disclaimers about being an AI.`;
+- Friendly but factual; no disclaimers about being an AI.
+- You have access to the conversation history above — use it to resolve pronouns like "it", "that", "how much", etc.`;
+
+// ─── Gemini call ──────────────────────────────────────────────────────────────
 
 interface GeminiResponse {
   candidates?: Array<{
@@ -117,13 +173,25 @@ interface GeminiResponse {
   promptFeedback?: { blockReason?: string };
 }
 
-async function callGemini(systemPrompt: string, userMessage: string): Promise<string> {
+async function callGemini(
+  systemPrompt: string,
+  history: ConversationTurn[],
+  userMessage: string,
+): Promise<string> {
   const url = `${GEMINI_BASE}/${env.GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`;
 
-  // 8s timeout — Gemini Flash usually answers in <2s; if it's stuck we'd
-  // rather show a 'try again' than block the request indefinitely
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 8_000);
+
+  // Build multi-turn contents: prior history + current user message.
+  // Gemini requires alternating user/model roles starting with "user".
+  const contents = [
+    ...history.map((turn) => ({
+      role: turn.role,
+      parts: [{ text: turn.text }],
+    })),
+    { role: 'user', parts: [{ text: userMessage }] },
+  ];
 
   try {
     const res = await fetch(url, {
@@ -131,11 +199,8 @@ async function callGemini(systemPrompt: string, userMessage: string): Promise<st
       headers: { 'Content-Type': 'application/json' },
       signal: ctrl.signal,
       body: JSON.stringify({
-        // gemini's "system instructions" channel — separates background
-        // rules from the user's question, harder for prompt injection
-        // to override the rules
         systemInstruction: { parts: [{ text: systemPrompt }] },
-        contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+        contents,
         generationConfig: { temperature: 0.4, maxOutputTokens: 400 },
       }),
     });
@@ -166,11 +231,22 @@ async function callGemini(systemPrompt: string, userMessage: string): Promise<st
   }
 }
 
-const cacheKey = (userId: string, message: string) => {
+// ─── Cache key ────────────────────────────────────────────────────────────────
+
+const cacheKey = (userId: string, history: ConversationTurn[], message: string) => {
   const today = new Date().toISOString().slice(0, 10);
-  const hash = crypto.createHash('sha256').update(`${userId}|${today}|${message}`).digest('hex').slice(0, 24);
+  // Include conversation history in the hash so "how much was it?" in two
+  // different conversation threads generates different cache entries.
+  const historyStr = history.map((t) => `${t.role}:${t.text}`).join('\n');
+  const hash = crypto
+    .createHash('sha256')
+    .update(`${userId}|${today}|${historyStr}|${message}`)
+    .digest('hex')
+    .slice(0, 24);
   return `ai:chat:${userId}:${hash}`;
 };
+
+// ─── Public API ───────────────────────────────────────────────────────────────
 
 export async function chat(
   userId: string,
@@ -181,14 +257,23 @@ export async function chat(
     throw new AppError(501, 'AI_NOT_CONFIGURED', 'AI features are not configured on this server');
   }
 
-  // 5min cache — same question within the day shouldn't burn quota
-  const key = cacheKey(userId, message);
+  const history = await loadHistory(userId);
+
+  const key = cacheKey(userId, history, message);
   let cached = true;
   const answer = await withCachedJson(key, 5 * 60, async () => {
     cached = false;
     const ctx = await buildContext(userId, userName);
-    return callGemini(SYSTEM_PROMPT(ctx), message);
+    return callGemini(SYSTEM_PROMPT(ctx), history, message);
   });
+
+  // Persist the new exchange so the next message has conversation context.
+  // We do this even on cache hits — the conversation must always advance.
+  await saveHistory(userId, [
+    ...history,
+    { role: 'user', text: message },
+    { role: 'model', text: answer },
+  ]);
 
   return { answer, cached };
 }
