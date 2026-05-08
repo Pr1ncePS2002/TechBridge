@@ -7,7 +7,7 @@
  * Run via:  npx prisma db seed
  */
 
-import { PrismaClient, Role, TransactionType } from '@prisma/client';
+import { Prisma, PrismaClient, Role, TransactionType } from '@prisma/client';
 import bcrypt from 'bcrypt';
 
 const prisma = new PrismaClient();
@@ -91,13 +91,23 @@ async function upsertDemoUsers() {
 }
 
 async function upsertSystemCategories() {
-  // upsert keyed on the unique (userId, name) — userId is null for system rows
+  // prisma's upsert can't key on a compound unique that includes a nullable
+  // side (system rows have userId: null), so we find-or-create manually.
+  // findFirst handles the lookup; if missing, create with the metadata
   for (const c of SYSTEM_CATEGORIES) {
-    await prisma.category.upsert({
-      where: { userId_name: { userId: null as unknown as string, name: c.name } },
-      update: { icon: c.icon, color: c.color, isSystem: true },
-      create: { ...c, isSystem: true, userId: null },
+    const existing = await prisma.category.findFirst({
+      where: { isSystem: true, name: c.name },
     });
+    if (existing) {
+      await prisma.category.update({
+        where: { id: existing.id },
+        data: { icon: c.icon, color: c.color },
+      });
+    } else {
+      await prisma.category.create({
+        data: { ...c, isSystem: true },
+      });
+    }
   }
 }
 
@@ -116,7 +126,9 @@ async function seedTransactionsFor(userEmail: string) {
   const byName = new Map(categories.map((c) => [c.name, c]));
 
   const now = new Date();
-  const rows: Array<Parameters<typeof prisma.transaction.create>[0]['data']> = [];
+  // createMany takes a flat shape (FKs as scalar fields, no nested connect),
+  // which is a different type from create()'s input
+  const rows: Prisma.TransactionCreateManyInput[] = [];
 
   for (let monthsBack = 5; monthsBack >= 0; monthsBack--) {
     for (const pattern of SAMPLE_PATTERNS) {
