@@ -10,6 +10,9 @@ import routes from './routes';
 import { errorHandler } from './middleware/error.middleware';
 import { notFoundHandler } from './middleware/notFound.middleware';
 
+// side-effect import — augments Express.Request with `user` everywhere
+import './types/express';
+
 /**
  * Build a fully-wired Express app. Exported (not started) so integration tests
  * can mount it via supertest without binding a real port.
