@@ -1,0 +1,15 @@
+# Static-site deploy on Railway. We bundle with Vite and serve the
+# resulting dist/ with `serve` — Railway also supports edge static, but
+# this one config works on the simpler service tier.
+
+[phases.setup]
+nixPkgs = ["nodejs_20"]
+
+[phases.install]
+cmds = ["npm ci"]
+
+[phases.build]
+cmds = ["npm run build"]
+
+[start]
+cmd = "npx serve -s dist -l $PORT"
