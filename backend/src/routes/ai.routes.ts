@@ -2,12 +2,32 @@ import { Router } from 'express';
 import * as aiController from '../controllers/ai.controller';
 import { requireAuth } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
-import { aiLimiter } from '../middleware/rateLimit.middleware';
+import { aiLimiter, defaultLimiter } from '../middleware/rateLimit.middleware';
 import { chatSchema } from '../validators/ai.schemas';
 
 const router = Router();
 
 router.use(requireAuth);
+
+/**
+ * @swagger
+ * /ai/status:
+ *   get:
+ *     summary: Whether AI features are enabled on this deployment
+ *     description: Returns `{ enabled: false }` when GEMINI_API_KEY is unset, so the UI can hide chat instead of surfacing a 501.
+ *     tags: [AI]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: AI configuration flag
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 enabled: { type: boolean }
+ */
+router.get('/status', defaultLimiter, aiController.status);
 
 /**
  * @swagger
@@ -61,7 +81,7 @@ router.post('/chat', aiLimiter, validate(chatSchema), aiController.chat);
  *     responses:
  *       200: { description: History cleared }
  */
-router.get('/history', aiController.getHistory);
-router.delete('/history', aiController.deleteHistory);
+router.get('/history', defaultLimiter, aiController.getHistory);
+router.delete('/history', defaultLimiter, aiController.deleteHistory);
 
 export default router;

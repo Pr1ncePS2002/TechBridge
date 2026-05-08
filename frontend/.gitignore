@@ -6,3 +6,8 @@ coverage/
 .env.local
 *.log
 *.tsbuildinfo
+
+# tsc -b (composite project for vite.config.ts) emits these next to the
+# source — vite consumes the .ts directly, so the JS/d.ts copies are dead.
+vite.config.js
+vite.config.d.ts

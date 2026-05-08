@@ -10,6 +10,25 @@ afterAll(async () => {
   await prisma.$disconnect();
 });
 
+describe('GET /api/ai/status', () => {
+  it('reports enabled=false when no key is configured', async () => {
+    const app = await getApp();
+    const user = await createUser(Role.USER);
+
+    const res = await request(app)
+      .get('/api/ai/status')
+      .set('Authorization', `Bearer ${user.accessToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ enabled: false });
+  });
+
+  it('requires authentication', async () => {
+    const app = await getApp();
+    const res = await request(app).get('/api/ai/status');
+    expect(res.status).toBe(401);
+  });
+});
+
 describe('POST /api/ai/chat', () => {
   it('returns 501 when GEMINI_API_KEY is not configured', async () => {
     const app = await getApp();

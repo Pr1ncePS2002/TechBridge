@@ -139,8 +139,19 @@ two services:
 1. **backend** — root `backend/`. Set env vars per `backend/.env.example`
    (Railway injects `DATABASE_URL` and `REDIS_URL` from the add-ons; you
    provide `JWT_*`, `FRONTEND_ORIGIN`, optionally `GEMINI_API_KEY`).
+   - `NODE_ENV=production` — flips the refresh cookie to
+     `Secure; SameSite=None` so it survives the cross-site round-trip
+     between the two Railway sub-domains (each `*.up.railway.app`
+     subdomain is its own registrable domain per the public suffix list,
+     so siblings count as cross-site).
+   - `FRONTEND_ORIGIN` accepts a comma-separated list — useful when you
+     attach a custom domain alongside the default Railway URL, e.g.
+     `https://tb-frontend.up.railway.app,https://finance.example.com`.
+   - `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` — generate fresh with
+     `openssl rand -hex 32`. Must be ≥32 chars or boot fails.
 2. **frontend** — root `frontend/`. Set `VITE_API_URL` to the backend's
-   public URL plus `/api`.
+   public URL plus `/api`. Vite inlines this at build time, so it must
+   be set **before** the first build.
 
 After the backend's first deploy, run the seed once:
 

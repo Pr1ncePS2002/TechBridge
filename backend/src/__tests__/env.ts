@@ -1,7 +1,9 @@
 // Loaded before src/config/env.ts at test boot so the zod schema sees
 // the right values regardless of how the dev shell was set up.
 process.env.NODE_ENV = 'test';
-process.env.PORT = process.env.PORT ?? '0';
+// supertest mounts the app in-process and never binds to PORT, so the value
+// is just there to satisfy the env schema. Real Railway prod injects its own.
+process.env.PORT = process.env.PORT ?? '8080';
 process.env.DATABASE_URL =
   process.env.DATABASE_URL ?? 'postgresql://tb_user:tb_password@localhost:5432/tb_finance?schema=public';
 process.env.REDIS_URL = process.env.REDIS_URL ?? 'redis://localhost:6379';

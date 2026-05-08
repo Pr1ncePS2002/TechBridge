@@ -5,6 +5,15 @@ interface ChatResponse {
   cached: boolean;
 }
 
+interface StatusResponse {
+  enabled: boolean;
+}
+
+export async function fetchStatus(): Promise<StatusResponse> {
+  const { data } = await api.get<StatusResponse>('/ai/status');
+  return data;
+}
+
 export interface HistoryMessage {
   role: 'user' | 'assistant';
   text: string;

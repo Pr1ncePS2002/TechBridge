@@ -13,6 +13,9 @@ const LINE_SEP_RE = new RegExp(
   '[' + String.fromCharCode(0x2028) + String.fromCharCode(0x2029) + ']',
   'g',
 );
+// Stripping control chars is literally this util's job — silence the
+// blanket eslint rule that would normally flag them as a foot-gun.
+// eslint-disable-next-line no-control-regex
 const CTRL_RE = /[\x00-\x08\x0B-\x1F\x7F]/g;
 
 export function sanitizeText(input: string, maxLen = 500): string {

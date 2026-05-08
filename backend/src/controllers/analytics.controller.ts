@@ -4,28 +4,20 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
 import { withCachedJson } from '../services/cache.service';
 
-const ANALYTICS_TTL_SECONDS = 15 * 60; // 15min per spec
+const ANALYTICS_TTL_SECONDS = 15 * 60;
 
+// By the time these helpers run, Zod middleware has already validated and
+// coerced req.query values — they are numbers or undefined, never raw strings.
 const parsePeriod = (req: Request) => {
   const now = new Date();
-  const year = req.query.year ? Number(req.query.year) : now.getFullYear();
-  const month = req.query.month ? Number(req.query.month) : now.getMonth() + 1;
-  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw AppError.badRequest('year out of range');
-  }
-  if (!Number.isInteger(month) || month < 1 || month > 12) {
-    throw AppError.badRequest('month must be 1-12');
-  }
+  const year = (req.query.year as number | undefined) ?? now.getFullYear();
+  const month = (req.query.month as number | undefined) ?? now.getMonth() + 1;
   return { year, month };
 };
 
 const parseYear = (req: Request) => {
   const now = new Date();
-  const year = req.query.year ? Number(req.query.year) : now.getFullYear();
-  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
-    throw AppError.badRequest('year out of range');
-  }
-  return year;
+  return (req.query.year as number | undefined) ?? now.getFullYear();
 };
 
 export const summary = asyncHandler(async (req: Request, res: Response) => {

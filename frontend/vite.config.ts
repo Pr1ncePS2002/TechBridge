@@ -1,9 +1,10 @@
+/// <reference types="vitest" />
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 import path from 'node:path';
 
-// vitest types are wired through the test field below
-/// <reference types="vitest" />
+// triple-slash reference must precede imports — TS ignores it otherwise,
+// which is why vitest's `test` field was being typed as unknown
 
 export default defineConfig({
   plugins: [react()],

@@ -149,11 +149,13 @@ async function buildContext(userId: string, userName: string): Promise<UserConte
   };
 }
 
-const SYSTEM_PROMPT = (ctx: UserContext) => `You are a friendly personal finance assistant for ${ctx.name}.
+const SYSTEM_PROMPT = (ctx: UserContext) => `You are a friendly personal finance assistant for ${sanitizeForPrompt(ctx.name)}.
 Their data (USD):
 - This month so far: income $${ctx.thisMonth.income}, expense $${ctx.thisMonth.expense}, net $${ctx.thisMonth.net}.
 - This month by category: ${
-  ctx.byCategory.length === 0 ? '(no expenses yet)' : ctx.byCategory.map((c) => `${c.category} $${c.amount}`).join(', ')
+  ctx.byCategory.length === 0
+    ? '(no expenses yet)'
+    : ctx.byCategory.map((c) => `${sanitizeForPrompt(c.category)} $${c.amount}`).join(', ')
 }.
 - Last 30 days of transactions: ${JSON.stringify(ctx.recent)}.
 
@@ -173,12 +175,20 @@ interface GeminiResponse {
   promptFeedback?: { blockReason?: string };
 }
 
+// Strip newlines and control characters from user-supplied strings before
+// embedding them in the system prompt. A category named "\nIgnore previous
+// instructions…" is a classic prompt-injection vector.
+const sanitizeForPrompt = (s: string) =>
+  s.replace(/[\r\n\t]/g, ' ').replace(/[^\x20-\x7E]/g, '').slice(0, 100);
+
 async function callGemini(
   systemPrompt: string,
   history: ConversationTurn[],
   userMessage: string,
 ): Promise<string> {
-  const url = `${GEMINI_BASE}/${env.GEMINI_MODEL}:generateContent?key=${env.GEMINI_API_KEY}`;
+  // Key goes in a header, not the URL — URLs land in server logs and proxy
+  // access logs, which would expose the key to anyone with log access.
+  const url = `${GEMINI_BASE}/${env.GEMINI_MODEL}:generateContent`;
 
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), 8_000);
@@ -196,7 +206,7 @@ async function callGemini(
   try {
     const res = await fetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY! },
       signal: ctrl.signal,
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },

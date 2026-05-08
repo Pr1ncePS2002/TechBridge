@@ -8,7 +8,6 @@ const config: Config = {
   testEnvironment: 'node',
   rootDir: 'src',
   testMatch: ['**/__tests__/**/*.test.ts'],
-  setupFilesAfterEach: [],
   setupFiles: ['<rootDir>/__tests__/env.ts'],
   // long-ish — bcrypt + DB roundtrips on a cold connection eat the default
   testTimeout: 20_000,

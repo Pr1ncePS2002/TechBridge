@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { chat as chatApi, fetchHistory, clearHistory } from '@/services/ai.service';
+import { chat as chatApi, fetchHistory, clearHistory, fetchStatus } from '@/services/ai.service';
 import { apiErrorMessage } from '@/services/api';
 
 interface Message {
@@ -31,11 +31,23 @@ export function ChatDrawer() {
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
+  // null = not yet probed; true/false once we know
+  const [aiEnabled, setAiEnabled] = useState<boolean | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
+
+  // Probe AI availability on first open. We don't refetch — the deployment's
+  // GEMINI_API_KEY doesn't change at runtime. On error we optimistically
+  // assume enabled; the chat call itself will surface the real failure.
+  useEffect(() => {
+    if (!open || aiEnabled !== null) return;
+    fetchStatus()
+      .then(({ enabled }) => setAiEnabled(enabled))
+      .catch(() => setAiEnabled(true));
+  }, [open, aiEnabled]);
 
   // Load persisted conversation history from the server when drawer opens
   useEffect(() => {
-    if (!open) return;
+    if (!open || aiEnabled === false) return;
     setHistoryLoading(true);
     fetchHistory()
       .then((msgs) => {
@@ -45,7 +57,7 @@ export function ChatDrawer() {
         // non-critical — history just won't be pre-populated
       })
       .finally(() => setHistoryLoading(false));
-  }, [open]);
+  }, [open, aiEnabled]);
 
   const scrollToBottom = useCallback(() => {
     requestAnimationFrame(() => {
@@ -115,7 +127,16 @@ export function ChatDrawer() {
         </SheetHeader>
 
         <div ref={scrollerRef} className="flex-1 overflow-y-auto p-4 space-y-3">
-          {historyLoading ? (
+          {aiEnabled === false ? (
+            <div className="rounded-md border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground">
+              <p className="font-medium text-foreground">AI assistant is disabled</p>
+              <p className="mt-1">
+                This deployment was started without a <code>GEMINI_API_KEY</code>.
+                The rest of the app — transactions, analytics, dashboards — works
+                exactly the same.
+              </p>
+            </div>
+          ) : historyLoading || aiEnabled === null ? (
             <p className="text-sm text-muted-foreground">Loading conversation…</p>
           ) : messages.length === 0 ? (
             <div className="space-y-3">
@@ -160,11 +181,16 @@ export function ChatDrawer() {
           <Input
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Ask about your money…"
-            disabled={pending}
+            placeholder={aiEnabled === false ? 'AI is disabled' : 'Ask about your money…'}
+            disabled={pending || aiEnabled === false}
             maxLength={500}
           />
-          <Button type="submit" size="icon" disabled={pending || !draft.trim()} aria-label="Send">
+          <Button
+            type="submit"
+            size="icon"
+            disabled={pending || !draft.trim() || aiEnabled === false}
+            aria-label="Send"
+          >
             <Send className="size-4" />
           </Button>
         </form>

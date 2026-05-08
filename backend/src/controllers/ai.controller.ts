@@ -3,6 +3,15 @@ import * as aiService from '../services/ai.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { AppError } from '../utils/AppError';
 import { prisma } from '../config/prisma';
+import { env } from '../config/env';
+
+// Cheap config probe so the frontend can render a "AI disabled" state
+// instead of letting the user fire off a chat that will 501. Auth-gated
+// because /ai/* is auth-gated; no auth burden in practice since the chat
+// drawer is only mounted post-login.
+export const status = (_req: Request, res: Response) => {
+  res.json({ enabled: Boolean(env.GEMINI_API_KEY) });
+};
 
 export const chat = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user) throw AppError.unauthorized();

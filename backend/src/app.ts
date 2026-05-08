@@ -1,3 +1,8 @@
+// ts-node skips ambient .d.ts files unless something forces them in. This
+// reference pulls in our Request augmentation (req.user); the import-style
+// alternative would require a no-op `import './types/express'` which lints
+// as `no-import-side-effects`, so this is the cleaner of the two.
+// eslint-disable-next-line @typescript-eslint/triple-slash-reference
 /// <reference path="./types/express.d.ts" />
 import express, { type Express } from 'express';
 import cors from 'cors';
@@ -28,9 +33,21 @@ export function buildApp(): Express {
   // express-rate-limit to see the real client IP and for secure cookies
   app.set('trust proxy', 1);
 
-  app.use(helmet());
+  app.use(
+    helmet({
+      // Finance app — enforce HTTPS for a full year on all subdomains.
+      // Helmet's default is 180 days without includeSubDomains.
+      hsts: {
+        maxAge: 31_536_000, // 1 year in seconds
+        includeSubDomains: true,
+      },
+    }),
+  );
   app.use(
     cors({
+      // env.FRONTEND_ORIGIN is string[] — the cors lib reflects the matching
+      // entry back as Access-Control-Allow-Origin; never sends `*` (which
+      // would be incompatible with credentials anyway).
       origin: env.FRONTEND_ORIGIN,
       credentials: true,
     }),
@@ -45,17 +62,19 @@ export function buildApp(): Express {
     }),
   );
 
-  // swagger UI sits outside the rate-limited router stack so docs are always reachable.
-  // helmet's default CSP needs unsafe-inline for swagger-ui's bundled css.
-  app.use(
-    '/api/docs',
-    helmet({ contentSecurityPolicy: false }),
-    swaggerUi.serve,
-    swaggerUi.setup(openApiSpec, {
-      customSiteTitle: 'Finance Tracker API',
-      swaggerOptions: { persistAuthorization: true },
-    }),
-  );
+  // Swagger UI is only available in non-production environments.
+  // Exposing full API schema in production hands attackers a free recon tool.
+  if (env.NODE_ENV !== 'production') {
+    app.use(
+      '/api/docs',
+      helmet({ contentSecurityPolicy: false }),
+      swaggerUi.serve,
+      swaggerUi.setup(openApiSpec, {
+        customSiteTitle: 'Finance Tracker API',
+        swaggerOptions: { persistAuthorization: true },
+      }),
+    );
+  }
 
   app.use('/api', routes);
 

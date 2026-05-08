@@ -26,9 +26,9 @@ services:
     ports:
       - "6379:6379"
     # appendonly off — local dev cache, not worth the disk fsync overhead
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "dev_redis_pass"]
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "dev_redis_pass", "ping"]
       interval: 5s
       timeout: 3s
       retries: 10
