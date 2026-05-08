@@ -6,8 +6,13 @@ import { logger } from './logger';
 // process can boot even if redis is down (caching falls back to direct DB).
 export const redis = new Redis(env.REDIS_URL, {
   lazyConnect: true,
-  // bounded retry — keep trying for ~30s, then back off
-  maxRetriesPerRequest: 3,
+  // when redis is down, fail commands immediately instead of queueing them.
+  // without this, every cached request paid ~12s waiting for the offline
+  // queue to drain through retries before falling back to the loader
+  enableOfflineQueue: false,
+  maxRetriesPerRequest: 1,
+  // background connection retry — gentle backoff so a brief flap doesn't
+  // hammer the server, capped so reconnect-after-recovery is quick
   retryStrategy: (times) => Math.min(times * 200, 2_000),
 });
 

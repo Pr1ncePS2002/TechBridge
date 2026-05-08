@@ -1,5 +1,6 @@
 import rateLimit from 'express-rate-limit';
 import type { Request } from 'express';
+import { env } from '../config/env';
 import { AppError } from '../utils/AppError';
 
 // Per-user keys when authenticated, IP otherwise. The default key
@@ -12,16 +13,21 @@ const reject = () => {
   throw AppError.tooMany();
 };
 
-// Spec values:
+const isProd = env.NODE_ENV === 'production';
+
+// Spec values (production):
 //   auth:        5  / 15 min
 //   transactions: 100 / hour
 //   analytics:   50 / hour
 //   ai:          20 / hour (free-tier guardrail, not just abuse defence)
 //   default:     300 / 15 min for everything else (catch-all)
+//
+// In development we bump every bucket ~10x so iterating doesn't trip
+// the limiter mid-debug. Production keeps the spec values.
 
 export const authLimiter = rateLimit({
   windowMs: 15 * 60_000,
-  max: 5,
+  max: isProd ? 5 : 50,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   // ip only — pre-auth, req.user doesn't exist yet
