@@ -3,10 +3,12 @@ import cors from 'cors';
 import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import pinoHttp from 'pino-http';
+import swaggerUi from 'swagger-ui-express';
 
 import { env } from './config/env';
 import { logger } from './config/logger';
 import routes from './routes';
+import { openApiSpec } from './docs/swagger';
 import { errorHandler } from './middleware/error.middleware';
 import { notFoundHandler } from './middleware/notFound.middleware';
 
@@ -38,6 +40,18 @@ export function buildApp(): Express {
       logger,
       // health checks would otherwise dominate the log volume
       autoLogging: { ignore: (req) => req.url === '/api/health' },
+    }),
+  );
+
+  // swagger UI sits outside the rate-limited router stack so docs are always reachable.
+  // helmet's default CSP needs unsafe-inline for swagger-ui's bundled css.
+  app.use(
+    '/api/docs',
+    helmet({ contentSecurityPolicy: false }),
+    swaggerUi.serve,
+    swaggerUi.setup(openApiSpec, {
+      customSiteTitle: 'Finance Tracker API',
+      swaggerOptions: { persistAuthorization: true },
     }),
   );
 

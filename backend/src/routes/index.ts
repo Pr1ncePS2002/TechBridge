@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import analyticsRoutes from './analytics.routes';
 import authRoutes from './auth.routes';
 import categoriesRoutes from './categories.routes';
 import healthRoutes from './health.routes';
@@ -10,6 +11,7 @@ router.use('/health', healthRoutes);
 router.use('/auth', authRoutes);
 router.use('/categories', categoriesRoutes);
 router.use('/transactions', transactionsRoutes);
+router.use('/analytics', analyticsRoutes);
 
-// analytics, ai, users mount in later phases
+// ai and users mount in Phase 9
 export default router;
