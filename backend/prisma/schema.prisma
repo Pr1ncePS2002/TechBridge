@@ -1,0 +1,108 @@
+// Prisma schema for the personal finance tracker.
+//
+// A few decisions worth flagging up-front:
+//   * Money lives in Decimal(12,2). Float would silently drift.
+//   * Transactions have soft delete; categories/users hard delete.
+//   * Refresh tokens are stored as SHA-256 hashes so a DB leak doesn't
+//     hand an attacker live sessions.
+//   * Composite indexes match the actual query shapes the API uses, not
+//     a pre-emptive "index everything" pattern that bloats writes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  USER
+  READ_ONLY
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         Role     @default(USER)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  transactions  Transaction[]
+  categories    Category[]
+  refreshTokens RefreshToken[]
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  userAgent String?
+  ipAddress String?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // expiresAt index lets a sweeper job nuke stale rows without a full scan
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Category {
+  id        String   @id @default(cuid())
+  name      String
+  icon      String?
+  color     String?
+  // system categories are seeded once and visible to every user
+  isSystem  Boolean  @default(false)
+  // null when isSystem = true; otherwise the owning user
+  userId    String?
+  createdAt DateTime @default(now())
+
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  // a single user can't have two categories named the same thing,
+  // but two different users can both have "Groceries"
+  @@unique([userId, name])
+  @@index([userId])
+}
+
+model Transaction {
+  id          String          @id @default(cuid())
+  userId      String
+  categoryId  String
+  type        TransactionType
+  amount      Decimal         @db.Decimal(12, 2)
+  currency    String          @default("USD")
+  description String          @default("")
+  // when the spend/income actually happened — separate from createdAt
+  date        DateTime
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+  deletedAt   DateTime?
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category Category @relation(fields: [categoryId], references: [id])
+
+  // primary list query: "give me my transactions newest first"
+  @@index([userId, date(sort: Desc)])
+  // category breakdown analytics
+  @@index([userId, categoryId])
+  // income vs expense over time
+  @@index([userId, type, date])
+  // partial-ish — most queries filter `deletedAt: null`, this keeps that fast
+  @@index([deletedAt])
+}
