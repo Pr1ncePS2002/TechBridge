@@ -17,8 +17,7 @@ export const prisma = new PrismaClient({
 
 // dev-only — surface slow queries in the same log stream as everything else
 if (env.NODE_ENV === 'development') {
-  // @ts-expect-error prisma's typed event names are a discriminated union
-  prisma.$on('query', (e: { duration: number; query: string }) => {
+  prisma.$on('query', (e) => {
     if (e.duration > 100) {
       logger.warn({ duration: e.duration, query: e.query }, 'slow query');
     }

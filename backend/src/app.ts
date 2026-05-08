@@ -1,3 +1,4 @@
+/// <reference path="./types/express.d.ts" />
 import express, { type Express } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -12,8 +13,9 @@ import { openApiSpec } from './docs/swagger';
 import { errorHandler } from './middleware/error.middleware';
 import { notFoundHandler } from './middleware/notFound.middleware';
 
-// side-effect import — augments Express.Request with `user` everywhere
-import './types/express';
+// Express.Request augmentation lives in src/types/express.d.ts and is
+// pulled in via the triple-slash reference at the top of this file.
+// ts-node skips ambient .d.ts files unless something forces them in.
 
 /**
  * Build a fully-wired Express app. Exported (not started) so integration tests
