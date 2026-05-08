@@ -1,5 +1,5 @@
-import { useCallback, useRef, useState, type FormEvent } from 'react';
-import { Send, Sparkles } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Send, Sparkles, Trash2 } from 'lucide-react';
 import {
   Sheet,
   SheetContent,
@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { cn } from '@/lib/utils';
-import { chat as chatApi } from '@/services/ai.service';
+import { chat as chatApi, fetchHistory, clearHistory } from '@/services/ai.service';
 import { apiErrorMessage } from '@/services/api';
 
 interface Message {
@@ -30,7 +30,28 @@ export function ChatDrawer() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [draft, setDraft] = useState('');
   const [pending, setPending] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
+
+  // Load persisted conversation history from the server when drawer opens
+  useEffect(() => {
+    if (!open) return;
+    setHistoryLoading(true);
+    fetchHistory()
+      .then((msgs) => {
+        if (msgs.length > 0) setMessages(msgs);
+      })
+      .catch(() => {
+        // non-critical — history just won't be pre-populated
+      })
+      .finally(() => setHistoryLoading(false));
+  }, [open]);
+
+  const scrollToBottom = useCallback(() => {
+    requestAnimationFrame(() => {
+      scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight, behavior: 'smooth' });
+    });
+  }, []);
 
   const send = useCallback(
     async (text: string) => {
@@ -46,14 +67,16 @@ export function ChatDrawer() {
         setMessages((m) => [...m, { role: 'assistant', text: `⚠ ${apiErrorMessage(err)}` }]);
       } finally {
         setPending(false);
-        // tick after render so the scroll target exists
-        requestAnimationFrame(() => {
-          scrollerRef.current?.scrollTo({ top: scrollerRef.current.scrollHeight, behavior: 'smooth' });
-        });
+        scrollToBottom();
       }
     },
-    [pending],
+    [pending, scrollToBottom],
   );
+
+  const handleClear = useCallback(async () => {
+    setMessages([]);
+    clearHistory().catch(() => {}); // fire-and-forget
+  }, []);
 
   const onSubmit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -69,16 +92,32 @@ export function ChatDrawer() {
       </SheetTrigger>
       <SheetContent side="right" className="flex h-full max-h-screen flex-col">
         <SheetHeader>
-          <SheetTitle className="flex items-center gap-2">
-            <Sparkles className="size-4 text-primary" /> Finance assistant
-          </SheetTitle>
+          <div className="flex items-center justify-between">
+            <SheetTitle className="flex items-center gap-2">
+              <Sparkles className="size-4 text-primary" /> Finance assistant
+            </SheetTitle>
+            {messages.length > 0 && (
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleClear}
+                aria-label="Clear conversation"
+                title="Clear conversation"
+                className="size-7 text-muted-foreground hover:text-destructive"
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            )}
+          </div>
           <SheetDescription>
             Powered by Gemini — answers are based on your last 30 days of activity.
           </SheetDescription>
         </SheetHeader>
 
         <div ref={scrollerRef} className="flex-1 overflow-y-auto p-4 space-y-3">
-          {messages.length === 0 ? (
+          {historyLoading ? (
+            <p className="text-sm text-muted-foreground">Loading conversation…</p>
+          ) : messages.length === 0 ? (
             <div className="space-y-3">
               <p className="text-sm text-muted-foreground">Try one of these:</p>
               <ul className="space-y-2">

@@ -19,7 +19,7 @@ const isProd = env.NODE_ENV === 'production';
 //   auth:        5  / 15 min
 //   transactions: 100 / hour
 //   analytics:   50 / hour
-//   ai:          20 / hour (free-tier guardrail, not just abuse defence)
+//   ai:          3  / hour — tight guardrail to protect the API key during testing
 //   default:     300 / 15 min for everything else (catch-all)
 //
 // In development we bump every bucket ~10x so iterating doesn't trip
@@ -54,7 +54,7 @@ export const analyticsLimiter = rateLimit({
 
 export const aiLimiter = rateLimit({
   windowMs: 60 * 60_000,
-  max: 20,
+  max: isProd ? 3 : 30,
   keyGenerator: perUserOrIp,
   standardHeaders: 'draft-7',
   legacyHeaders: false,

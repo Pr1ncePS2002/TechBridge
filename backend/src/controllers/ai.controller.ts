@@ -7,7 +7,6 @@ import { prisma } from '../config/prisma';
 export const chat = asyncHandler(async (req: Request, res: Response) => {
   if (!req.user) throw AppError.unauthorized();
 
-  // pull display name once, not on every cache hit
   const user = await prisma.user.findUnique({
     where: { id: req.user.id },
     select: { name: true },
@@ -16,4 +15,16 @@ export const chat = asyncHandler(async (req: Request, res: Response) => {
 
   const { answer, cached } = await aiService.chat(req.user.id, user.name, req.body.message);
   res.json({ answer, cached });
+});
+
+export const getHistory = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) throw AppError.unauthorized();
+  const messages = await aiService.getHistory(req.user.id);
+  res.json({ messages });
+});
+
+export const deleteHistory = asyncHandler(async (req: Request, res: Response) => {
+  if (!req.user) throw AppError.unauthorized();
+  await aiService.clearHistory(req.user.id);
+  res.json({ ok: true });
 });

@@ -32,4 +32,36 @@ router.use(requireAuth);
  */
 router.post('/chat', aiLimiter, validate(chatSchema), aiController.chat);
 
+/**
+ * @swagger
+ * /ai/history:
+ *   get:
+ *     summary: Retrieve the current conversation history for the authenticated user
+ *     tags: [AI]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200:
+ *         description: Array of conversation messages
+ *         content:
+ *           application/json:
+ *             schema:
+ *               type: object
+ *               properties:
+ *                 messages:
+ *                   type: array
+ *                   items:
+ *                     type: object
+ *                     properties:
+ *                       role: { type: string, enum: [user, assistant] }
+ *                       text: { type: string }
+ *   delete:
+ *     summary: Clear the conversation history for the authenticated user
+ *     tags: [AI]
+ *     security: [{ bearerAuth: [] }]
+ *     responses:
+ *       200: { description: History cleared }
+ */
+router.get('/history', aiController.getHistory);
+router.delete('/history', aiController.deleteHistory);
+
 export default router;
