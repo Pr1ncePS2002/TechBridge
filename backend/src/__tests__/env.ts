@@ -2,7 +2,7 @@
 // the right values regardless of how the dev shell was set up.
 process.env.NODE_ENV = 'test';
 // supertest mounts the app in-process and never binds to PORT, so the value
-// is just there to satisfy the env schema. Real Railway prod injects its own.
+// is just there to satisfy the env schema. Real Fly prod injects its own.
 process.env.PORT = process.env.PORT ?? '8080';
 process.env.DATABASE_URL =
   process.env.DATABASE_URL ?? 'postgresql://tb_user:tb_password@localhost:5432/tb_finance?schema=public';

@@ -6,8 +6,8 @@ import { AppError } from '../utils/AppError';
  * CSRF defense for cookie-bearing endpoints.
  *
  * In production the refresh cookie is `SameSite=None; Secure` because the
- * frontend (e.g. tb-frontend.up.railway.app) and the API live on different
- * registrable domains per the public suffix list. SameSite=None means a
+ * frontend and the API usually live on separate Fly app hostnames.
+ * SameSite=None means a
  * malicious cross-site page can still fire credentialed POSTs/DELETEs at us
  * — CORS prevents the attacker from *reading* the response, but the
  * server-side state change (logout, token rotation) has already happened.

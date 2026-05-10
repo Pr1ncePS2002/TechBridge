@@ -11,9 +11,8 @@ import { prisma } from '../config/prisma';
 // All ranges are computed in UTC. `new Date(y, m, 1)` (no Date.UTC) anchors
 // the boundary at the *server's* local midnight, which on a non-UTC host
 // silently shifts the boundary by hours and mis-attributes end-of-month
-// transactions. Railway runs UTC by default — but anyone deploying
-// elsewhere (or running tests in a developer's local TZ) inherited the
-// bug. UTC math everywhere makes the math host-independent.
+// transactions. UTC math everywhere keeps the math host-independent,
+// regardless of the Fly region or a developer's local timezone.
 const monthRange = (year: number, month: number) => {
   // month is 1-12 in the API surface; Date is 0-11 internally
   const start = new Date(Date.UTC(year, month - 1, 1));

@@ -15,7 +15,7 @@ const server = app.listen(env.PORT, () => {
 // growth from every access-token rotation cycle.
 startRefreshTokenSweeper();
 
-// Graceful shutdown — Railway sends SIGTERM ~30s before hard kill.
+// Graceful shutdown — Fly sends SIGINT/SIGTERM during Machine replacement.
 // Closing the HTTP server stops accepting new connections; we then drain
 // outstanding work, stop the sweeper interval, and disconnect Prisma /
 // Redis cleanly so we don't leak server-side TCP connections or lose

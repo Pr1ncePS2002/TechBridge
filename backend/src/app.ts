@@ -29,7 +29,7 @@ import { notFoundHandler } from './middleware/notFound.middleware';
 export function buildApp(): Express {
   const app = express();
 
-  // trust the first proxy (Railway sits in front of us); needed for
+  // trust the first proxy (Fly Proxy sits in front of us); needed for
   // express-rate-limit to see the real client IP and for secure cookies
   app.set('trust proxy', 1);
 

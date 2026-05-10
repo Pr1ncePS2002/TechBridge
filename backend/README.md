@@ -26,7 +26,7 @@ npm run dev                # http://localhost:8080
 
 ## Env vars
 
-See [`.env.example`](./.env.example). Production injects `DATABASE_URL` and `REDIS_URL` from Railway add-ons.
+See [`.env.example`](./.env.example). On Fly.io, `fly postgres attach` injects `DATABASE_URL`; set `REDIS_URL` from Fly Redis / Upstash as a secret.
 
 ## API docs
 

@@ -14,9 +14,8 @@ const router = Router();
  *       200:
  *         description: Service is up
  */
-// dependency-free liveness — Railway's healthcheck doesn't care about
-// downstream state, only that the process responds. /health/ready below
-// reports DB/Redis status for dashboards.
+// dependency-free liveness — Fly's smoke checks only need the process to
+// respond here. /health/ready below reports DB/Redis status for dashboards.
 router.get('/', (_req, res) => {
   res.json({ status: 'ok', uptime: process.uptime() });
 });

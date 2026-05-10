@@ -10,7 +10,7 @@ flowchart LR
     FE[React + Vite SPA]
   end
 
-  subgraph Edge[Railway edge]
+  subgraph Edge[Fly Proxy]
     BE[Express API<br/>Node 20 + TS]
   end
 
@@ -164,5 +164,5 @@ ceremony with no real benefit at this size.
   fits 95% of "what did I spend on X" questions, ships in one POST, and
   is far easier to read in a portfolio review.
 - **Server-rendered React** — the API has to exist anyway, the SPA gives
-  cleaner caching for static assets on Railway, and SSR's main payoff
+  cleaner caching for static assets on Fly.io, and SSR's main payoff
   (SEO) doesn't apply to a behind-login app.

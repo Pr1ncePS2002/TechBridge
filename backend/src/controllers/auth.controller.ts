@@ -8,12 +8,11 @@ const REFRESH_COOKIE = 'tb_refresh';
 
 const isProd = env.NODE_ENV === 'production';
 
-// Production: front-end and API typically live on different registrable
-// domains (e.g. *.up.railway.app — each subdomain is its own eTLD+1 per the
-// public suffix list, so siblings count as cross-site). The browser will
-// drop a SameSite=Strict cookie on those XHRs entirely. SameSite=None+Secure
-// is the only combination that survives the cross-site refresh round-trip,
-// and we only flip it under HTTPS where Secure is honoured.
+// Production: front-end and API typically live on separate Fly app hostnames.
+// Browsers treat that as cross-site for cookie sending, so SameSite=Strict
+// would drop the refresh cookie on XHRs. SameSite=None+Secure is the only
+// combination that survives the cross-site refresh round-trip, and we only
+// flip it under HTTPS where Secure is honoured.
 //
 // Dev: same-origin (Vite proxy on localhost:5173 → :8080) so Strict is fine
 // and gives us the strongest CSRF posture for free.

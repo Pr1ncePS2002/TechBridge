@@ -1,7 +1,7 @@
 import pino from 'pino';
 import { env } from './env';
 
-// pretty in dev, JSON in prod (Railway aggregates JSON natively)
+// pretty in dev, JSON in prod (Fly log drains handle structured JSON well)
 export const logger = pino({
   level: env.LOG_LEVEL,
   ...(env.NODE_ENV === 'development'

@@ -5,7 +5,7 @@ of charts, and ask an AI assistant where the money went.
 
 Built end-to-end with role-based access (admin / user / read-only),
 Redis-backed caching, rate-limited APIs, JWT auth with rotating refresh
-tokens, and a Gemini-powered chat panel — deployed on Railway.
+tokens, and a Gemini-powered chat panel, packaged for Fly.io.
 
 > The repo's a portfolio piece, so it's documented and tested as if a
 > reviewer was about to spend ten minutes in it. Architecture diagrams
@@ -23,7 +23,7 @@ tokens, and a Gemini-powered chat panel — deployed on Railway.
 | Database | PostgreSQL 16                                                         |
 | Cache    | Redis 7                                                               |
 | AI       | Google Gemini 2.0 Flash (free tier)                                   |
-| Deploy   | Railway: backend service + frontend static + Postgres + Redis add-ons |
+| Deploy   | Fly.io: backend app + frontend app + Postgres + Upstash Redis         |
 | CI       | GitHub Actions (lint + typecheck + tests on PR)                       |
 
 ---
@@ -124,40 +124,87 @@ GitHub Actions runs both on PR and on push to `main`.
 
 ---
 
-## Deploying to Railway
+## Deploying to Fly.io
 
-The repo ships everything Railway needs:
+The repo ships Dockerfiles for both Fly apps plus `fly.example.toml`
+templates. Fly app names are globally unique, so copy each example to
+`fly.toml` and set your own names before deploying.
 
-- `backend/nixpacks.toml` builds the API and runs `prisma migrate deploy`
-  in the release phase (idempotent, runs once before traffic switches).
-- `frontend/nixpacks.toml` builds the SPA and serves `dist/` with `serve`.
-- `railway.json` in each app sets the health check / start command.
+1. Install and sign in to `flyctl`.
 
-Create a Railway project, add a Postgres and a Redis add-on, then create
-two services:
+   ```bash
+   fly auth login
+   ```
 
-1. **backend** — root `backend/`. Set env vars per `backend/.env.example`
-   (Railway injects `DATABASE_URL` and `REDIS_URL` from the add-ons; you
-   provide `JWT_*`, `FRONTEND_ORIGIN`, optionally `GEMINI_API_KEY`).
-   - `NODE_ENV=production` — flips the refresh cookie to
-     `Secure; SameSite=None` so it survives the cross-site round-trip
-     between the two Railway sub-domains (each `*.up.railway.app`
-     subdomain is its own registrable domain per the public suffix list,
-     so siblings count as cross-site).
-   - `FRONTEND_ORIGIN` accepts a comma-separated list — useful when you
-     attach a custom domain alongside the default Railway URL, e.g.
-     `https://tb-frontend.up.railway.app,https://finance.example.com`.
-   - `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` — generate fresh with
-     `openssl rand -hex 32`. Must be ≥32 chars or boot fails.
-2. **frontend** — root `frontend/`. Set `VITE_API_URL` to the backend's
-   public URL plus `/api`. Vite inlines this at build time, so it must
-   be set **before** the first build.
+2. Create a Postgres app and an Upstash Redis database in the same region
+   you plan to run the apps. The examples use `bom`; choose another Fly
+   region if it is closer to your users.
 
-After the backend's first deploy, run the seed once:
+   ```bash
+   fly postgres create --name tb-finance-db --region bom
+   fly redis create --name tb-finance-redis --region bom
+   ```
 
-```bash
-railway run --service backend npx prisma db seed
-```
+3. Prepare the backend Fly app.
+
+   ```bash
+   cd backend
+   cp fly.example.toml fly.toml
+   # edit fly.toml: add app = "your-unique-api-app"
+   fly apps create your-unique-api-app
+   fly postgres attach tb-finance-db --app your-unique-api-app
+   ```
+
+4. Set backend secrets. `fly postgres attach` injects `DATABASE_URL`; set
+   `REDIS_URL` from the Redis create output or your Upstash dashboard.
+
+   ```bash
+   fly secrets set \
+     REDIS_URL="redis://..." \
+     JWT_ACCESS_SECRET="$(openssl rand -hex 32)" \
+     JWT_REFRESH_SECRET="$(openssl rand -hex 32)" \
+     FRONTEND_ORIGIN="https://your-unique-web-app.fly.dev" \
+     --app your-unique-api-app
+   ```
+
+   Optional AI:
+
+   ```bash
+   fly secrets set GEMINI_API_KEY="..." --app your-unique-api-app
+   ```
+
+5. Deploy the backend. The Fly release command runs
+   `npx prisma migrate deploy` once before the new Machines receive
+   traffic.
+
+   ```bash
+   fly deploy --app your-unique-api-app
+   ```
+
+6. Prepare the frontend Fly app.
+
+   ```bash
+   cd ../frontend
+   cp fly.example.toml fly.toml
+   # edit fly.toml: add app = "your-unique-web-app"
+   fly apps create your-unique-web-app
+   ```
+
+7. Deploy the frontend. `VITE_API_URL` is a Vite build-time value, so pass
+   it as a build arg on every frontend deploy.
+
+   ```bash
+   fly deploy \
+     --app your-unique-web-app \
+     --build-arg VITE_API_URL=https://your-unique-api-app.fly.dev/api
+   ```
+
+8. Run the seed once after the backend is live.
+
+   ```bash
+   cd ../backend
+   fly ssh console --app your-unique-api-app -C "npx prisma db seed"
+   ```
 
 ---
 
