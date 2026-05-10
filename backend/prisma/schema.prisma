@@ -105,4 +105,10 @@ model Transaction {
   @@index([userId, type, date])
   // partial-ish — most queries filter `deletedAt: null`, this keeps that fast
   @@index([deletedAt])
+  //
+  // NOTE: a pg_trgm GIN index on `description` is created out-of-band in
+  // migration `20260508130000_pg_trgm_search_index` to keep `?search=`
+  // ILIKE lookups index-backed. It isn't expressible in schema.prisma
+  // without the `postgresqlExtensions` preview feature; do not drop the
+  // raw migration unless you migrate that block here.
 }

@@ -16,8 +16,15 @@ export const redis = new Redis(env.REDIS_URL, {
   retryStrategy: (times) => Math.min(times * 200, 2_000),
 });
 
+// log at most once per minute so a downed redis doesn't drown the log
+// stream — ioredis emits the same error on every queued command at the
+// retry rate, which used to mean tens of thousands of identical lines per
+// outage. The `lastLogged` closure throttles to one entry/minute regardless.
+let lastRedisErrorLoggedAt = 0;
 redis.on('error', (err) => {
-  // log once per minute at most so a downed redis doesn't flood logs
+  const now = Date.now();
+  if (now - lastRedisErrorLoggedAt < 60_000) return;
+  lastRedisErrorLoggedAt = now;
   logger.error({ err: err.message }, 'redis error');
 });
 
