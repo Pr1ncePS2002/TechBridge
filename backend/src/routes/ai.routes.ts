@@ -15,7 +15,9 @@ router.use(requireAuth);
  * /ai/status:
  *   get:
  *     summary: Whether AI features are enabled on this deployment
- *     description: Returns `{ enabled: false }` when GEMINI_API_KEY is unset, so the UI can hide chat instead of surfacing a 501.
+ *     description: >
+ *       Returns `{ enabled: false }` when GEMINI_API_KEY is unset, so the UI
+ *       can hide chat instead of surfacing a 501.
  *     tags: [AI]
  *     security: [{ bearerAuth: [] }]
  *     responses:
