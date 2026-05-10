@@ -6,16 +6,31 @@ interface AuthResponse {
   user: User;
 }
 
+// Register can land in two indistinguishable-from-the-outside states. The
+// `created` branch returns a real session; the `pending` branch is the
+// silent-duplicate path on the server (see backend auth.service.register).
+// We expose the shape so the form can route accordingly without leaking
+// "your email exists" to the user.
+export type RegisterResult =
+  | { kind: 'created'; auth: AuthResponse }
+  | { kind: 'pending' };
+
 export async function login(email: string, password: string): Promise<AuthResponse> {
   const { data } = await api.post<AuthResponse>('/auth/login', { email, password });
   setAccessToken(data.accessToken);
   return data;
 }
 
-export async function register(email: string, password: string, name: string): Promise<AuthResponse> {
-  const { data } = await api.post<AuthResponse>('/auth/register', { email, password, name });
-  setAccessToken(data.accessToken);
-  return data;
+export async function register(email: string, password: string, name: string): Promise<RegisterResult> {
+  const { data } = await api.post<{ accessToken?: string; user?: User; pending?: boolean }>(
+    '/auth/register',
+    { email, password, name },
+  );
+  if (data.accessToken && data.user) {
+    setAccessToken(data.accessToken);
+    return { kind: 'created', auth: { accessToken: data.accessToken, user: data.user } };
+  }
+  return { kind: 'pending' };
 }
 
 export async function logout(): Promise<void> {

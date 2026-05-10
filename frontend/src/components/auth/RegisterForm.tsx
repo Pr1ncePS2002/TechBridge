@@ -21,10 +21,14 @@ const schema = z.object({
 type FormValues = z.infer<typeof schema>;
 
 interface Props {
+  // Fired only when the server returned a real session. The duplicate-email
+  // path resolves with `kind: 'pending'`, in which case we route to /login
+  // with a generic message rather than auto-signing the user in.
   onSuccess?: () => void;
+  onPending?: () => void;
 }
 
-export function RegisterForm({ onSuccess }: Props) {
+export function RegisterForm({ onSuccess, onPending }: Props) {
   const { register: doRegister } = useAuth();
   const [submitError, setSubmitError] = useState<string | null>(null);
   const {
@@ -37,13 +41,14 @@ export function RegisterForm({ onSuccess }: Props) {
     async (values: FormValues) => {
       setSubmitError(null);
       try {
-        await doRegister(values.email, values.password, values.name);
-        onSuccess?.();
+        const kind = await doRegister(values.email, values.password, values.name);
+        if (kind === 'created') onSuccess?.();
+        else onPending?.();
       } catch (err) {
         setSubmitError(apiErrorMessage(err));
       }
     },
-    [doRegister, onSuccess],
+    [doRegister, onSuccess, onPending],
   );
 
   return (

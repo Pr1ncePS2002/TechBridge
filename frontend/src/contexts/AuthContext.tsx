@@ -8,7 +8,10 @@ interface AuthContextValue {
   status: 'loading' | 'authenticated' | 'unauthenticated';
   canEdit: boolean;
   login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, name: string) => Promise<void>;
+  // Register returns whether a session was actually created. The duplicate-
+  // email path returns 'pending' to avoid confirming the email exists; the
+  // form layer is expected to bounce 'pending' to the login screen.
+  register: (email: string, password: string, name: string) => Promise<'created' | 'pending'>;
   logout: () => Promise<void>;
 }
 
@@ -54,9 +57,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const register = useCallback(async (email: string, password: string, name: string) => {
-    const { user } = await authService.register(email, password, name);
-    setUser(user);
-    setStatus('authenticated');
+    const result = await authService.register(email, password, name);
+    if (result.kind === 'created') {
+      setUser(result.auth.user);
+      setStatus('authenticated');
+      return 'created' as const;
+    }
+    // pending = duplicate-email branch on the server. We have no session,
+    // so leave auth state untouched and let the form route to /login.
+    return 'pending' as const;
   }, []);
 
   const logout = useCallback(async () => {

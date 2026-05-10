@@ -49,6 +49,10 @@ export function TransactionForm({ initial, onClose }: Props) {
     formState: { errors, isSubmitting },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
+    // `initial.date` is the ISO string returned by the API. Slice the date
+    // portion directly — the noon-UTC anchor we write at submit time
+    // means the first 10 chars are always the user's intended calendar
+    // day in every timezone, no Date construction needed.
     defaultValues: initial
       ? {
           type: initial.type,
@@ -81,7 +85,15 @@ export function TransactionForm({ initial, onClose }: Props) {
         amount: values.amount,
         categoryId: values.categoryId,
         description: values.description ?? '',
-        date: new Date(values.date).toISOString(),
+        // <input type="date"> gives us a calendar date string like
+        // "2026-05-09" — a date-only concept with no time-of-day. The
+        // previous code wrapped it in `new Date(...)`, which the JS spec
+        // parses as UTC midnight; combined with browser-local rendering
+        // that pushed PST users back to "May 8" on read. Anchoring at
+        // noon UTC instead means every reader, regardless of TZ, formats
+        // back to the same calendar day so long as `formatDate` also
+        // formats in UTC (see lib/formatters.ts).
+        date: `${values.date}T12:00:00.000Z`,
       };
       if (initial) {
         await updateMut.mutateAsync({ id: initial.id, input: payload });
