@@ -13,15 +13,42 @@ const DEFAULT_INCLUDE = {
   category: { select: { id: true, name: true, icon: true, color: true, isSystem: true } },
 } as const;
 
+interface Actor {
+  id: string;
+  role: Role;
+}
+
+/**
+ * Resolve which user's transactions a request is acting on. Non-admins are
+ * always pinned to themselves regardless of any `userId` query param —
+ * the param is *only* honoured for admins. This is the single point where
+ * cross-tenant access is granted, so it stays small and audited.
+ */
+const targetUserFor = (actor: Actor, requested?: string): string =>
+  actor.role === 'ADMIN' && requested ? requested : actor.id;
+
 /**
  * Cursor pagination: callers send back the last seen `id` and we look up
  * the next page using a (date, id) tuple. Skipping by offset would re-scan
  * earlier rows on every page; this stays O(limit) regardless of position.
+ *
+ * Admin override: if the actor is ADMIN and `q.userId` is supplied, the
+ * list returns that user's transactions. Without the override there was
+ * no API surface for an admin to enumerate a specific user's ledger,
+ * which made the admin-edit path (already supported on getById/update/
+ * softDelete) impossible to actually drive from the frontend. The
+ * override closes that asymmetry.
+ *
+ * `deletedAt: null` is intentionally not added explicitly — the prisma
+ * client extension in config/prisma.ts injects it for findMany on
+ * Transaction. Keeping the filter implicit here means a future caller
+ * who forgets to add it still gets the safe behaviour by default.
  */
-export async function list(userId: string, q: ListTransactionsQuery) {
+export async function list(actor: Actor, q: ListTransactionsQuery) {
+  const userId = targetUserFor(actor, q.userId);
+
   const where: Prisma.TransactionWhereInput = {
     userId,
-    deletedAt: null,
     ...(q.type ? { type: q.type } : {}),
     ...(q.categoryId ? { categoryId: q.categoryId } : {}),
     ...(q.search
@@ -53,12 +80,29 @@ export async function list(userId: string, q: ListTransactionsQuery) {
   return { items, nextCursor, hasMore };
 }
 
-export async function getById(userId: string, id: string, role: Role) {
-  const tx = await prisma.transaction.findUnique({ where: { id }, include: DEFAULT_INCLUDE });
-  if (!tx || tx.deletedAt) throw AppError.notFound('Transaction not found');
-  // admins see everything; everyone else only their own
-  if (role !== 'ADMIN' && tx.userId !== userId) throw AppError.forbidden();
+/**
+ * Single-row lookup for read/update/delete. The ownership constraint is
+ * pushed into the WHERE clause rather than enforced by a post-fetch
+ * `tx.userId !== userId` branch (defense in depth — a future change to
+ * use findUnique without the post-check would silently leak data via
+ * IDOR). Admins are allowed cross-tenant access by skipping the userId
+ * predicate.
+ *
+ * `findFirst` (not `findUnique`) is required so the soft-delete prisma
+ * extension fires; it adds `deletedAt: null` only to find{First,Many}/
+ * count/aggregate/groupBy, not to the strictly-unique findUnique.
+ */
+async function findOwnedById(actor: Actor, id: string) {
+  const tx = await prisma.transaction.findFirst({
+    where: { id, ...(actor.role === 'ADMIN' ? {} : { userId: actor.id }) },
+    include: DEFAULT_INCLUDE,
+  });
+  if (!tx) throw AppError.notFound('Transaction not found');
   return tx;
+}
+
+export async function getById(actor: Actor, id: string) {
+  return findOwnedById(actor, id);
 }
 
 async function ensureCategoryUsable(userId: string, categoryId: string) {
@@ -90,15 +134,8 @@ export async function create(userId: string, input: CreateTransactionInput) {
   return created;
 }
 
-export async function update(
-  userId: string,
-  id: string,
-  role: Role,
-  input: UpdateTransactionInput,
-) {
-  const existing = await prisma.transaction.findUnique({ where: { id } });
-  if (!existing || existing.deletedAt) throw AppError.notFound('Transaction not found');
-  if (role !== 'ADMIN' && existing.userId !== userId) throw AppError.forbidden();
+export async function update(actor: Actor, id: string, input: UpdateTransactionInput) {
+  const existing = await findOwnedById(actor, id);
 
   if (input.categoryId) await ensureCategoryUsable(existing.userId, input.categoryId);
 
@@ -119,10 +156,8 @@ export async function update(
   return updated;
 }
 
-export async function softDelete(userId: string, id: string, role: Role) {
-  const existing = await prisma.transaction.findUnique({ where: { id } });
-  if (!existing || existing.deletedAt) throw AppError.notFound('Transaction not found');
-  if (role !== 'ADMIN' && existing.userId !== userId) throw AppError.forbidden();
+export async function softDelete(actor: Actor, id: string) {
+  const existing = await findOwnedById(actor, id);
 
   await prisma.transaction.update({
     where: { id },

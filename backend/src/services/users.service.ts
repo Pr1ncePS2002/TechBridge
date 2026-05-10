@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma';
 import { AppError } from '../utils/AppError';
 import type { ListUsersQuery, UpdateUserInput } from '../validators/users.schemas';
@@ -29,43 +30,65 @@ export async function listAll(q: ListUsersQuery) {
 }
 
 export async function update(id: string, requesterId: string, input: UpdateUserInput) {
-  const target = await prisma.user.findUnique({ where: { id } });
-  if (!target) throw AppError.notFound('User not found');
-
-  // an admin demoting themselves is fine, but the lockout footgun isn't.
-  // refuse to leave the system with zero admins — happens once and you
-  // need a DB shell to recover
-  if (
-    target.role === 'ADMIN' &&
-    (input.role && input.role !== 'ADMIN' || input.isActive === false)
-  ) {
-    const otherAdmins = await prisma.user.count({
-      where: { role: 'ADMIN', isActive: true, id: { not: id } },
-    });
-    if (otherAdmins === 0) throw AppError.conflict('At least one active admin must remain');
-  }
-
   // can't disable yourself — easy to do by accident, hard to undo
   if (id === requesterId && input.isActive === false) {
     throw AppError.badRequest('Use a different admin account to disable this one');
   }
 
-  // role changes invalidate the access JWT only on next refresh, so we
-  // also revoke every refresh token to force a clean re-login. minor UX
-  // cost, big upside if the demotion was for cause
-  if (input.role !== undefined && input.role !== target.role) {
-    await prisma.refreshToken.updateMany({
-      where: { userId: id, revokedAt: null },
-      data: { revokedAt: new Date() },
-    });
-  }
+  // The "at least one active admin remaining" check + the user.update used
+  // to live in two unrelated round-trips (TOCTOU). Two simultaneous demote-
+  // last-admin calls could both observe `otherAdmins >= 1` and proceed,
+  // leaving the table with zero active admins and the system locked out.
+  //
+  // Wrapping both in a Serializable transaction makes Postgres replay one
+  // of the writers if it observed an inconsistent snapshot — the loser
+  // gets P2034 (serialization failure) and we surface it as a 409 retry
+  // hint, which is the correct UX (try again).
+  try {
+    return await prisma.$transaction(
+      async (tx) => {
+        const target = await tx.user.findUnique({ where: { id } });
+        if (!target) throw AppError.notFound('User not found');
 
-  return prisma.user.update({
-    where: { id },
-    data: {
-      ...(input.role !== undefined ? { role: input.role } : {}),
-      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
-    },
-    select: SAFE_FIELDS,
-  });
+        const wouldDropFromAdmin =
+          target.role === 'ADMIN' &&
+          ((input.role !== undefined && input.role !== 'ADMIN') || input.isActive === false);
+
+        if (wouldDropFromAdmin) {
+          const otherAdmins = await tx.user.count({
+            where: { role: 'ADMIN', isActive: true, id: { not: id } },
+          });
+          if (otherAdmins === 0) {
+            throw AppError.conflict('At least one active admin must remain');
+          }
+        }
+
+        // role changes invalidate the access JWT only on next refresh, so
+        // we also revoke every refresh token to force a clean re-login.
+        // Inside the same tx so a rollback undoes the revocation cleanly.
+        if (input.role !== undefined && input.role !== target.role) {
+          await tx.refreshToken.updateMany({
+            where: { userId: id, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+
+        return tx.user.update({
+          where: { id },
+          data: {
+            ...(input.role !== undefined ? { role: input.role } : {}),
+            ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+          },
+          select: SAFE_FIELDS,
+        });
+      },
+      { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
+    );
+  } catch (err) {
+    if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2034') {
+      // serialization failure — another admin update beat us to the punch
+      throw AppError.conflict('Conflicting admin update — try again');
+    }
+    throw err;
+  }
 }

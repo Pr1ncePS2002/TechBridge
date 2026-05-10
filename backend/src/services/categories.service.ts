@@ -65,7 +65,12 @@ export async function update(userId: string, id: string, input: UpdateCategoryIn
 export async function remove(userId: string, id: string) {
   const existing = await prisma.category.findUnique({
     where: { id },
-    include: { _count: { select: { transactions: true } } },
+    // Count only *live* transactions. Without the deletedAt filter, a
+    // category whose only references are soft-deleted rows is permanently
+    // un-deletable from the user's perspective ("I cleared everything,
+    // why can't I remove it?"). The soft-delete extension on the prisma
+    // client doesn't reach nested _count relations, so we filter inline.
+    include: { _count: { select: { transactions: { where: { deletedAt: null } } } } },
   });
   if (!existing) throw AppError.notFound('Category not found');
   if (existing.isSystem) throw AppError.forbidden('System categories are read-only');

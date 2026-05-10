@@ -8,16 +8,22 @@ import { prisma } from '../config/prisma';
  * cover every grouping we need.
  */
 
+// All ranges are computed in UTC. `new Date(y, m, 1)` (no Date.UTC) anchors
+// the boundary at the *server's* local midnight, which on a non-UTC host
+// silently shifts the boundary by hours and mis-attributes end-of-month
+// transactions. Railway runs UTC by default — but anyone deploying
+// elsewhere (or running tests in a developer's local TZ) inherited the
+// bug. UTC math everywhere makes the math host-independent.
 const monthRange = (year: number, month: number) => {
   // month is 1-12 in the API surface; Date is 0-11 internally
-  const start = new Date(year, month - 1, 1);
-  const end = new Date(year, month, 1); // first day of next month, exclusive
+  const start = new Date(Date.UTC(year, month - 1, 1));
+  const end = new Date(Date.UTC(year, month, 1)); // first day of next month, exclusive
   return { start, end };
 };
 
 const yearRange = (year: number) => ({
-  start: new Date(year, 0, 1),
-  end: new Date(year + 1, 0, 1),
+  start: new Date(Date.UTC(year, 0, 1)),
+  end: new Date(Date.UTC(year + 1, 0, 1)),
 });
 
 const toNumber = (d: Prisma.Decimal | null | undefined) => (d ? Number(d.toFixed(2)) : 0);
@@ -131,10 +137,16 @@ export async function monthlyTrend(userId: string, year: number) {
     ORDER BY bucket ASC;
   `;
 
-  // fill empty months so the line chart has a continuous x-axis
+  // fill empty months so the line chart has a continuous x-axis.
+  // bucket comes back from postgres `date_trunc('month', date)` as the
+  // first day of the month at 00:00 UTC; using `getUTCMonth/getUTCFullYear`
+  // (not their local-tz cousins) keeps the match correct regardless of
+  // host TZ.
   const filled: Array<{ year: number; month: number; income: number; expense: number }> = [];
   for (let m = 1; m <= 12; m++) {
-    const found = rows.find((r) => r.bucket.getMonth() + 1 === m && r.bucket.getFullYear() === year);
+    const found = rows.find(
+      (r) => r.bucket.getUTCMonth() + 1 === m && r.bucket.getUTCFullYear() === year,
+    );
     filled.push({
       year,
       month: m,

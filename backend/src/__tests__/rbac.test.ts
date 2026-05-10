@@ -116,4 +116,44 @@ describe('RBAC', () => {
     const res = await request(app).get('/api/users').set('Authorization', `Bearer ${user.accessToken}`);
     expect(res.status).toBe(403);
   });
+
+  it('lets an admin list another user\'s transactions via ?userId=', async () => {
+    const app = await getApp();
+    const admin = await createUser(Role.ADMIN);
+    const user = await createUser(Role.USER);
+    const cat = await ensureSystemCategories();
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${user.accessToken}`)
+      .send({ type: 'EXPENSE', amount: 1, categoryId: cat.id, date: new Date().toISOString() });
+
+    const res = await request(app)
+      .get(`/api/transactions?userId=${user.id}`)
+      .set('Authorization', `Bearer ${admin.accessToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.items.length).toBeGreaterThanOrEqual(1);
+    expect(res.body.items.every((t: { userId: string }) => t.userId === user.id)).toBe(true);
+  });
+
+  it('ignores ?userId= for non-admin actors', async () => {
+    // The service silently maps the param away for non-admins, so the
+    // attacker just gets their own (likely empty) list back rather than a
+    // 403 — fewer signals to enumerate against.
+    const app = await getApp();
+    const a = await createUser(Role.USER);
+    const b = await createUser(Role.USER);
+    const cat = await ensureSystemCategories();
+
+    await request(app)
+      .post('/api/transactions')
+      .set('Authorization', `Bearer ${b.accessToken}`)
+      .send({ type: 'EXPENSE', amount: 7, categoryId: cat.id, date: new Date().toISOString() });
+
+    const res = await request(app)
+      .get(`/api/transactions?userId=${b.id}`)
+      .set('Authorization', `Bearer ${a.accessToken}`);
+    expect(res.status).toBe(200);
+    expect(res.body.items.every((t: { userId: string }) => t.userId === a.id)).toBe(true);
+  });
 });
