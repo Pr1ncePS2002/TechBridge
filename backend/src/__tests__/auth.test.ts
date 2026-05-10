@@ -33,15 +33,28 @@ describe('POST /api/auth/register', () => {
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
   });
 
-  it('returns 409 on duplicate email', async () => {
+  it('does not leak duplicate-email status (CWE-204)', async () => {
+    // First registration creates the user normally.
     const app = await getApp();
-    await request(app)
+    const first = await request(app)
       .post('/api/auth/register')
       .send({ email: 'dup@test.local', password: 'Strong1pass', name: 'Dup' });
-    const res = await request(app)
+    expect(first.status).toBe(201);
+    expect(first.body.accessToken).toEqual(expect.any(String));
+
+    // Second attempt with the same email used to return 409 "Email already
+    // registered" — a textbook enumeration oracle. Now both branches
+    // resolve with the same status code; the duplicate path skips the
+    // session payload and exposes no signal that the email is taken.
+    const dup = await request(app)
       .post('/api/auth/register')
       .send({ email: 'dup@test.local', password: 'Strong1pass', name: 'Dup' });
-    expect(res.status).toBe(409);
+    expect(dup.status).toBe(201);
+    expect(dup.body.accessToken).toBeUndefined();
+    expect(dup.body.pending).toBe(true);
+    // No refresh cookie was set on the duplicate path.
+    const cookies = (dup.headers['set-cookie'] as unknown as string[] | undefined) ?? [];
+    expect(cookies.find((c) => c.startsWith('tb_refresh='))).toBeUndefined();
   });
 });
 
@@ -106,6 +119,54 @@ describe('POST /api/auth/refresh', () => {
       where: { tokenHash: hashRefreshToken(oldRaw) },
     });
     expect(stored?.revokedAt).toBeTruthy();
+  });
+});
+
+describe('CSRF: requireSameOrigin', () => {
+  // The middleware allows requests with no Origin/Referer (server tooling,
+  // tests) and rejects browsers presenting a non-allowlisted Origin.
+  // FRONTEND_ORIGIN in test env is http://localhost:5173 (see env.ts).
+
+  it('lets refresh through when no Origin header is present (tooling)', async () => {
+    const app = await getApp();
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .send({ email: 'csrf_pass@test.local', password: 'Strong1pass', name: 'C' });
+    const cookie = (reg.headers['set-cookie'] as unknown as string[])
+      .find((c) => c.startsWith('tb_refresh='))!;
+
+    const res = await request(app).post('/api/auth/refresh').set('Cookie', cookie);
+    expect(res.status).toBe(200);
+  });
+
+  it('rejects refresh from a non-allowlisted Origin with 403', async () => {
+    const app = await getApp();
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .send({ email: 'csrf_block@test.local', password: 'Strong1pass', name: 'C' });
+    const cookie = (reg.headers['set-cookie'] as unknown as string[])
+      .find((c) => c.startsWith('tb_refresh='))!;
+
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', cookie)
+      .set('Origin', 'https://evil.example.com');
+    expect(res.status).toBe(403);
+  });
+
+  it('lets refresh through with a matching Origin', async () => {
+    const app = await getApp();
+    const reg = await request(app)
+      .post('/api/auth/register')
+      .send({ email: 'csrf_ok@test.local', password: 'Strong1pass', name: 'C' });
+    const cookie = (reg.headers['set-cookie'] as unknown as string[])
+      .find((c) => c.startsWith('tb_refresh='))!;
+
+    const res = await request(app)
+      .post('/api/auth/refresh')
+      .set('Cookie', cookie)
+      .set('Origin', 'http://localhost:5173');
+    expect(res.status).toBe(200);
   });
 });
 

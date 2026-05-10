@@ -42,10 +42,23 @@ const deviceFrom = (req: Request) => ({
 
 export const register = asyncHandler(async (req: Request, res: Response) => {
   const result = await authService.register(req.body, deviceFrom(req));
-  res
-    .cookie(REFRESH_COOKIE, result.refreshToken, refreshCookieOptions(result.refreshExpiresAt))
-    .status(201)
-    .json({ accessToken: result.accessToken, user: result.user });
+
+  // Same status, same envelope shape, regardless of whether the email was
+  // actually new or already taken — see auth.service.register's docstring.
+  // The discriminator is the *presence* of `accessToken`: the FE treats
+  // a missing token as "fall through to /login" rather than auto-signing
+  // the user in. An attacker learns "request was accepted" and nothing else.
+  if (result.kind === 'created') {
+    res
+      .cookie(REFRESH_COOKIE, result.auth.refreshToken, refreshCookieOptions(result.auth.refreshExpiresAt))
+      .status(201)
+      .json({ accessToken: result.auth.accessToken, user: result.auth.user });
+    return;
+  }
+  res.status(201).json({
+    pending: true,
+    message: 'Account submitted. Sign in to continue.',
+  });
 });
 
 export const login = asyncHandler(async (req: Request, res: Response) => {

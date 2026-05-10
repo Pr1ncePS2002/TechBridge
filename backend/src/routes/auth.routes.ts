@@ -3,6 +3,7 @@ import * as authController from '../controllers/auth.controller';
 import { validate } from '../middleware/validate.middleware';
 import { authLimiter, defaultLimiter } from '../middleware/rateLimit.middleware';
 import { requireAuth } from '../middleware/auth.middleware';
+import { requireSameOrigin } from '../middleware/origin.middleware';
 import { loginSchema, registerSchema } from '../validators/auth.schemas';
 
 const router = Router();
@@ -59,7 +60,10 @@ router.post('/login', authLimiter, validate(loginSchema), authController.login);
  *       200: { description: New access token }
  *       401: { description: Missing/invalid/expired refresh token }
  */
-router.post('/refresh', authLimiter, authController.refresh);
+// requireSameOrigin protects the SameSite=None refresh cookie from CSRF;
+// CORS only stops the attacker reading the response, not from causing the
+// rotation. Same logic for /logout below.
+router.post('/refresh', authLimiter, requireSameOrigin, authController.refresh);
 
 /**
  * @swagger
@@ -70,7 +74,7 @@ router.post('/refresh', authLimiter, authController.refresh);
  *     responses:
  *       204: { description: Logged out }
  */
-router.post('/logout', defaultLimiter, authController.logout);
+router.post('/logout', defaultLimiter, requireSameOrigin, authController.logout);
 
 /**
  * @swagger

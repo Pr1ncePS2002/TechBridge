@@ -27,9 +27,20 @@ export function verifyAccessToken(token: string): AccessTokenClaims {
   return decoded as AccessTokenClaims;
 }
 
-// raw refresh token: 64 random bytes hex-encoded. Sent only as an httpOnly
-// cookie, never rendered or logged. The DB stores its SHA-256 hash so a
-// snapshot of the table can't be replayed.
+// raw refresh token: 48 random bytes hex-encoded (96 hex chars, 384 bits of
+// entropy — well past brute-force range). Sent only as an httpOnly cookie,
+// never rendered or logged.
+//
+// The DB stores HMAC-SHA-256(raw, JWT_REFRESH_SECRET) instead of plain
+// SHA-256(raw). A snapshot of the RefreshToken table — backup leak,
+// read-only SQLi, accidental dump in a support ticket — is now useless to
+// an attacker on its own; they would also need the server-side secret to
+// forge a working tokenHash. The secret was previously a required-but-
+// unreferenced env variable; it now actually does something.
+//
+// Rolling JWT_REFRESH_SECRET intentionally invalidates every active session
+// (no row's hash will match any presented token), which is the desired
+// emergency-revocation lever.
 export function generateRefreshToken(): { raw: string; hash: string } {
   const raw = crypto.randomBytes(48).toString('hex');
   const hash = hashRefreshToken(raw);
@@ -37,7 +48,7 @@ export function generateRefreshToken(): { raw: string; hash: string } {
 }
 
 export function hashRefreshToken(raw: string): string {
-  return crypto.createHash('sha256').update(raw).digest('hex');
+  return crypto.createHmac('sha256', env.JWT_REFRESH_SECRET).update(raw).digest('hex');
 }
 
 // ms-style duration parser kept tiny — covers the formats we actually use
