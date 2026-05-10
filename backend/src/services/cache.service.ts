@@ -5,6 +5,16 @@ const CACHE_PREFIX = 'tb:';
 
 const k = (key: string) => `${CACHE_PREFIX}${key}`;
 
+// Per-key in-process singleflight map. When a cached key expires or is
+// invalidated and N requests miss simultaneously, the loader used to fan
+// out N times — every concurrent dashboard mount fired four parallel
+// analytics queries, so 50 concurrent sessions briefly hammered Postgres
+// with 200 jobs. Sharing the in-flight Promise collapses that to one
+// loader per key per process. Multi-replica deployments still see one
+// loader per replica (acceptable; for stricter single-flight, add a
+// `SET … NX EX 5` mutex in Redis).
+const inflight = new Map<string, Promise<unknown>>();
+
 /**
  * Cache-aside helper. Returns cached JSON if present, otherwise runs the
  * loader, stores the result with the given TTL, and returns it.
@@ -24,15 +34,27 @@ export async function withCachedJson<T>(
     logger.warn({ err: (err as Error).message, key }, 'cache get failed');
   }
 
-  const fresh = await loader();
+  // Singleflight: if another request is already loading this key, wait on
+  // its result instead of starting a parallel job. The map is cleared in
+  // the finally block so a failed load doesn't poison subsequent calls.
+  const existing = inflight.get(key) as Promise<T> | undefined;
+  if (existing) return existing;
 
-  try {
-    await redis.set(k(key), JSON.stringify(fresh), 'EX', ttlSeconds);
-  } catch (err) {
-    logger.warn({ err: (err as Error).message, key }, 'cache set failed');
-  }
-
-  return fresh;
+  const promise = (async () => {
+    try {
+      const fresh = await loader();
+      try {
+        await redis.set(k(key), JSON.stringify(fresh), 'EX', ttlSeconds);
+      } catch (err) {
+        logger.warn({ err: (err as Error).message, key }, 'cache set failed');
+      }
+      return fresh;
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+  inflight.set(key, promise);
+  return promise;
 }
 
 /**

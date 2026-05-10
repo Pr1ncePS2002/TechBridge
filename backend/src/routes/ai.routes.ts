@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import * as aiController from '../controllers/ai.controller';
 import { requireAuth } from '../middleware/auth.middleware';
+import { requireSameOrigin } from '../middleware/origin.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { aiLimiter, defaultLimiter } from '../middleware/rateLimit.middleware';
 import { chatSchema } from '../validators/ai.schemas';
@@ -82,6 +83,8 @@ router.post('/chat', aiLimiter, validate(chatSchema), aiController.chat);
  *       200: { description: History cleared }
  */
 router.get('/history', defaultLimiter, aiController.getHistory);
-router.delete('/history', defaultLimiter, aiController.deleteHistory);
+// DELETE is state-changing on a cookie-bearing session — same CSRF posture
+// as /auth/logout, so requireSameOrigin gates it.
+router.delete('/history', defaultLimiter, requireSameOrigin, aiController.deleteHistory);
 
 export default router;
